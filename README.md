@@ -1,18 +1,15 @@
-# 📉 Ample Merchant Churn Prediction
-
-![Python](https://shields.io)
-![Domain](https://shields.io)
-![Task](https://shields.io)
+# 📉 Churn-Prediction (Ample Merchant)
 
 ## 1. 📌 Project Overview
-This project builds a Machine Learning pipeline to predict the probability of paid merchants churning (canceling their subscription) in the upcoming month on **Ample**, a Shopify application. Rather than standard binary classification, the model focuses on **risk ranking** to help the Customer Success (CS) team prioritize outreach and optimize retention efforts.
+This project delivers an end-to-end **SQL & Machine Learning** pipeline built on a **Medallion Architecture (`Silver` $\rightarrow$ `Gold`)** and **HistGradientBoosting** to predict 30-day subscription churn for paid merchants on **Ample** (a Shopify app). Utilizing **Top-K risk ranking** instead of rigid probability thresholds, the system helps the Customer Success (CS) team achieve **9.0×** higher churn capture (22.0% precision) within the Top 100 outreach tier compared to random selection.
+
+---
 
 ## 2. 🏢 Business Context & Problem Definition
 
 ### 2.1 Business Context
-* **Product:** Ample is a subscription-based Shopify app generating Monthly Recurring Revenue (**MRR**) from paid merchants.
-* **Pain Point:** Merchant cancellations directly result in lost recurring revenue.
-* **Objective:** At the end of each month, predict and rank active paid merchants by their probability of churning (MRR dropping to 0) within the next 30 days. Due to limited capacity, the CS team can only proactively reach out to a small fraction of high-risk merchants each month.
+* **Product:** Ample generates Monthly Recurring Revenue (**MRR**) from paid Shopify merchants.
+* **Problem & Objective:** Merchant cancellations (`churn_mrr < 0`) erode revenue. The model scores and ranks active paid merchants at month-end by their churn risk score over the next 30 days to maximize retention ROI under limited CS outreach capacity.
 
 ### 2.2 Churn Definition & Data Grain
 * **Dataset Grain:** `1 row = 1 merchant × 1 snapshot` (filtered strictly to active paid merchants).
@@ -37,8 +34,6 @@ The financial dataset spans **4 consecutive monthly snapshots**. To prevent data
 * **Labeled Dataset Summary (Train + Test):** Total of **25,559** records with **667** churn events (**2.61%** overall churn rate), presenting a **severe class imbalance** challenge.
 
 ---
-*(The sections below are placeholders to be populated as the project progresses)*
-
 ## 3. 🗂️ Data Sources, Schema & Integration
 
 ### 3.1 Dataset Overview
@@ -108,17 +103,106 @@ The data pipeline follows a **Medallion Architecture** implemented in SQL (`crea
 
 
 ## 4. ⚙️ Modeling & Evaluation Strategy
-* **Evaluation Metrics:** `[e.g., PR-AUC, ROC-AUC, Precision@K, Recall@K, Lift@K tailored to CS team outreach capacity]`
-* **Algorithms Evaluated:** `[e.g., Logistic Regression, LightGBM, XGBoost, CatBoost...]`
-* **Handling Class Imbalance:** `[e.g., Class weights, scale_pos_weight, threshold tuning...]`
+
+* **Preprocessing Pipeline (`ColumnTransformer`):**
+  * *Skewed Volume Features* (`bom_mrr`, `eom_mrr`, `gmv_1m`, `gmv_2m`, `searches_1m`, `searches_2m`): Log-transformed (`np.log1p`) and standardized (`StandardScaler`).
+  * *Growth Rate Features* (`gmv_growth_1m`, `gmv_growth_2m`, `searches_growth_1m`, `searches_growth_2m`): Median imputation with binary missingness indicators (`SimpleImputer(strategy="median", add_indicator=True)`) followed by `StandardScaler`.
+  * *Tenure Feature* (`tenure_in_months`): Standardized via `StandardScaler`.
+* **Validation Strategy:** 5-fold `StratifiedGroupKFold` grouped by `shop_key` on the June–July 2026 training set (`17,183` rows across `8,769` unique merchants) to preserve class ratios while preventing data leakage across monthly snapshots of the same merchant.
+* **Algorithms Evaluated:**
+  1. **Logistic Regression** (Baseline)
+  2. **Random Forest**
+  3. **HistGradientBoosting** (Selected Primary Model)
+* **Handling Class Imbalance:** Applied balanced class weighting (`class_weight="balanced"`) to penalize minority class errors under the ~2.6% churn rate, shifting from fixed probability thresholds to **risk-score ranking**.
+* **Evaluation Metrics:**
+  * *Model Selection:* **PR-AUC** (primary metric for severe class imbalance) and **ROC-AUC**.
+  * *Business Alignment:* **Precision@K**, **Recall@K**, and **Lift@K** (for \(K \in \{50, 100, 200\}\)) aligned with Customer Success monthly outreach capacity.
+
+---
 
 ## 5. 📈 Experimental Results
-* `[Model comparison table evaluated on the 2026-08-31 Test snapshot]`
-* `[Cumulative Gains / Lift analysis showing % of churners captured in Top K% riskiest merchants]`
 
-## 6. 💡 Key Insights & Business Recommendations
-* **Feature Importance / SHAP Analysis:** `[Top behavioral and financial drivers of merchant churn]`
-* **Actionable Recommendations for CS:** `[Targeted retention playbooks by risk tier]`
+### 5.1 Cross-Validation Model Comparison (June–July 2026 Train Set)
+**HistGradientBoosting** was selected as the primary model for achieving the highest mean PR-AUC on the imbalanced churn class:
+
+| Model | CV PR-AUC (Mean) | CV ROC-AUC (Mean) | Role |
+| :--- | :---: | :---: | :--- |
+| Logistic Regression | 0.0764 | 0.6978 | Baseline |
+| Random Forest | 0.0923 | **0.7176** | Runner-up |
+| **HistGradientBoosting** | **0.0991** | 0.7088 | **Selected Primary Model** |
+
+### 5.2 Out-of-Time Test Performance (`2026-08-31` Snapshot)
+Retrained on the full June–July dataset and evaluated on the independent August 2026 test set (`8,376` merchants; `2.45%` churn rate):
+
+| Metric | Test Result |
+| :--- | :---: |
+| **PR-AUC** | **0.0848** |
+| **ROC-AUC** | **0.7134** |
+| **Baseline Churn Rate** | 2.45% |
+
+### 5.3 Cumulative Gains & Lift Analysis — Top-K Outreach Prioritization
+Rather than relying on an arbitrary classification threshold, merchants are ranked by model churn risk score to guide CS outreach:
+
+| Outreach Tier (Top-K) | Actual Churners Captured | Precision@K (Churn Rate) | Recall@K (% Total Churn) | Lift vs. Baseline (2.45%) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Top 50** | 7 | 14.00% | 3.41% | **5.7×** |
+| **Top 100** | **22** | **22.00%** | **10.73%** | **9.0×** |
+| **Top 200** | **32** | 16.00% | 15.61% | **6.5×** |
+
+* **Key Takeaway:** Targeting the **Top 100** highest-risk merchants yields a **22.00%** churn concentration (**9.0×** lift over random outreach) and captures **10.73%** of all upcoming churners while contacting just **1.2%** of the active merchant base.
+
+---
+
+## 6. 💡 Key Insights, Limitations & Recommendations
+
+### 6.1 Actionable Recommendations for Customer Success
+* **Tier 1 — High-Priority Outreach (Top 100 Risk Score):** Assign proactive 1-on-1 CS check-ins, onboarding audits, or targeted retention incentives immediately after month-end scoring to maximize ROI on limited team capacity.
+* **Tier 2 — Automated / Scalable Intervention (Top 101–200 Risk Score):** Enroll merchants in automated lifecycle email sequences, feature adoption tips, or self-serve health checks to capture an additional ~5% of potential churners at low operational cost.
+* **Score Interpretation Caveat:** Because `class_weight` was used without post-hoc probability calibration, output scores should be treated strictly as **relative risk rankings** rather than literal churn probabilities.
+
+### 6.2 Current Limitations & Future Roadmap
+* **Feature Expansion:** Currently relies on 11 financial, GMV, and search metrics; future iterations should incorporate app configuration depth, feature adoption logs, and customer support ticket history.
+* **Historical Horizon & Calibration:** Expand training data beyond 2 months to capture seasonality, benchmark LightGBM/XGBoost/CatBoost, and apply probability calibration (Platt Scaling / Isotonic Regression).
+* **Production MLOps & Feedback Loop:** Establish monthly score monitoring for data drift and track CS intervention outcomes to measure true incremental retention lift.
+
+---
 
 ## 7. 📁 Project Structure & Setup
-* `[Repository directory tree, requirements.txt, and CLI instructions to reproduce the pipeline]`
+
+### 7.1 Repository Directory Tree
+```text
+Churn-Prediction/
+├── Data/                           # Raw and processed datasets (gitignored)
+├── load&transform/                 # ETL scripts & Silver layer SQL views
+│   ├── create_silver_view.sql      # Cleans & standardizes raw tables into Silver views
+│   └── load_data.py                # Loads raw CSV datasets into the database
+├── training_set/                   # Gold layer feature engineering & label SQL scripts
+│   ├── churn_features.sql          # Joins Finance, GMV, and Search views into Gold base
+│   ├── create_churn_label.sql      # Generates 30-day forward churn target labels
+│   ├── gmv_feature.sql             # Computes rolling 1m/2m GMV and growth rates
+│   ├── search_feature.sql          # Computes rolling 1m/2m search volume and growth rates
+│   └── training_set.sql            # Finalizes time-split train/test/score datasets
+├── notebooks/                      # Jupyter notebooks for EDA, modeling & evaluation
+│   ├── 01_eda.ipynb                # Exploratory Data Analysis & missingness checks
+│   ├── 02_modeling&evaluation.ipynb# Pipeline preprocessing, StratifiedGroupKFold CV & tuning
+│   └── 03_model_conclusion.ipynb   # Out-of-time Test evaluation, Top-K Lift & limitations
+├── .gitignore
+└── README.md
+```
+
+### 7.2 Setup & Reproduction
+```bash
+# 1. Clone the repository
+git clone https://github.com
+cd Churn-Prediction
+
+# 2. Create a virtual environment and install dependencies
+python -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+pip install pandas numpy scikit-learn matplotlib seaborn jupyter
+
+# 3. Reproduce the pipeline
+# Step A: Run load&transform/load_data.py and create_silver_view.sql to build Silver views
+# Step B: Execute SQL scripts in training_set/ to generate churn_training_set.csv
+# Step C: Run notebooks/01_eda.ipynb -> 02_modeling&evaluation.ipynb -> 03_model_conclusion.ipynb
+```
