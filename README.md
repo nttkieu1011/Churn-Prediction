@@ -39,10 +39,60 @@ The financial dataset spans **4 consecutive monthly snapshots**. To prevent data
 ---
 *(The sections below are placeholders to be populated as the project progresses)*
 
-## 3. 🗂️ Data Sources & Feature Engineering
-* **Data Sources:** `[e.g., Financial/MRR logs, App usage telemetry, Support tickets, Shopify store metadata...]`
-* **Data Cleaning & Filtering Rules:** `[Any merchant exclusion criteria applied]`
-* **Feature Engineering:** `[Engineered feature groups: MRR trends, usage velocity, tenure, engagement decay...]`
+## 3. 🗂️ Data Sources, Schema & Integration
+
+### 3.1 Dataset Overview
+The pipeline integrates three core data sources spanning financial subscriptions, store GMV, and storefront search funnel telemetry:
+
+| Source File | Grain (1 Row Represents) | Total Rows | Unique Shops | Time Range |
+| :--- | :--- | :---: | :---: | :---: |
+| **`finance_cube_data.csv`** | 1 shop × 1 month-end snapshot | 118,043 | 29,583 | 2026-06-30 to 2026-09-30 |
+| **`Get_GMV_of_merchants.csv`** | 1 shop × 1 month × 1 currency | 80,339 | 14,942 | 2026-03 to 2026-09 |
+| **`searchs_raw.csv`** | 1 shop × 1 month | 48,927 | 9,323 | 2026-03 to 2026-09 |
+
+### 3.2 Data Dictionary
+
+#### A. `finance_cube_data.csv` — Subscription & MRR Status
+
+| Column | Description |
+| :--- | :--- |
+| `date_t_eom` | Month-end snapshot date |
+| `shop_domain` | Shop identifier in UPPERCASE (contains edge cases such as Stripe IDs `cus_...` and `REDACTED`) |
+| `tenure_in_months` | Number of months the shop has used the app up to the snapshot date |
+| `bom_mrr` | Beginning-of-Month MRR |
+| `eom_mrr` | End-of-Month MRR (always equals `bom_mrr` of the following month) |
+| `churn_mrr` | MRR lost due to churn during the month ($\le 0$) |
+
+#### B. `Get_GMV_of_merchants.csv` — Shopify Store Order Volume
+
+| Column | Description |
+| :--- | :--- |
+| `tenant_id` | Shop identifier in lowercase |
+| `order_month` | Order month (`YYYY-MM`) |
+| `shop_currency_code` | Store currency (`USD`, `EUR`, `GBP`, etc.) |
+| `total_gmv` | Monthly Gross Merchandise Value standardized to USD |
+
+#### C. `searchs_raw.csv` — Storefront Search & Conversion Funnel
+
+| Column | Description |
+| :--- | :--- |
+| `tenant_id` | Shop identifier in lowercase |
+| `order_month` | Activity month (`YYYY-MM`) |
+| `total_searches` | Total storefront search queries |
+| `total_product_click` | Total product clicks |
+| `total_search_click` | Total clicks on search results |
+| `total_add_carts` | Total add-to-cart events |
+| `total_orders` | Total completed orders |
+| `total_sales` | Total attributed sales (raw currency, no currency code column) |
+
+### 3.3 Entity Resolution, Join Coverage & Missing Data Handling
+* **Key Standardization:** Shop identifiers suffer from casing mismatches (`shop_domain` in UPPERCASE vs. `tenant_id` in lowercase), which yields zero matches on a naive join. All keys are normalized via `LOWER(TRIM(...))` prior to joining.
+* **Cross-Table Match Rates:**
+  * Finance $\cap$ GMV: **9,013** matched shops
+  * Finance $\cap$ Search: **7,628** matched shops
+  * Search $\cap$ GMV: **8,196** matched shops
+* **Data Completeness & Imputation Strategy:** Among active merchants in the `2026-06` snapshot (`8,670` shops), **86%** (`7,490`) have matching GMV records and **74%** (`6,401`) have matching Search telemetry for the same month.
+
 
 ## 4. ⚙️ Modeling & Evaluation Strategy
 * **Evaluation Metrics:** `[e.g., PR-AUC, ROC-AUC, Precision@K, Recall@K, Lift@K tailored to CS team outreach capacity]`
