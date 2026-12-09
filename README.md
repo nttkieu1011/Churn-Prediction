@@ -93,6 +93,19 @@ The pipeline integrates three core data sources spanning financial subscriptions
   * Search $\cap$ GMV: **8,196** matched shops
 * **Data Completeness & Imputation Strategy:** Among active merchants in the `2026-06` snapshot (`8,670` shops), **86%** (`7,490`) have matching GMV records and **74%** (`6,401`) have matching Search telemetry for the same month.
 
+### 3.4 Data Architecture & Feature Engineering (`Silver` $\rightarrow$ `Gold`)
+The data pipeline follows a **Medallion Architecture** implemented in SQL (`create_silver_view.sql` $\rightarrow$ `training_set/*.sql`), transforming raw logs into an analytical feature mart (`gold.vw_churn_features_base`):
+
+* **Subscription & Tenure Features (`silver.vw_finance_cube_data`):**
+  * `tenure_in_months`: Customer lifecycle duration on the app.
+  * `bom_mrr`, `eom_mrr`, `churn_mrr`: Monthly recurring revenue levels and intra-month MRR contraction signals.
+* **GMV & Revenue Velocity Features (`gold.vw_gmv_monthly_features`):**
+  * `gmv_1m`, `gmv_2m`: Rolling 1-month and 2-month store Gross Merchandise Value (USD).
+  * `gmv_growth_1m`, `gmv_growth_2m`: Month-over-Month (MoM) and 2-month GMV growth rates to detect store revenue slowdowns prior to app cancellation.
+* **Storefront Search Engagement Features (`gold.vw_search_monthly_features`):**
+  * `searches_1m`, `searches_2m`: Rolling 1-month and 2-month storefront search query volumes.
+  * `searches_growth_1m`, `searches_growth_2m`: 1-month and 2-month search traffic growth rates capturing shifts in shopper engagement and app utilization.
+
 
 ## 4. ⚙️ Modeling & Evaluation Strategy
 * **Evaluation Metrics:** `[e.g., PR-AUC, ROC-AUC, Precision@K, Recall@K, Lift@K tailored to CS team outreach capacity]`
